@@ -53,6 +53,16 @@ To update, quit Hold, run `git pull` and `./build.sh`, then copy and open it aga
 
 It has been used on macOS 27 on an Apple chip. The build also covers Intel Macs and older versions back to macOS 13, but those have not been tried yet. Reports are welcome.
 
+## Uninstall
+
+1. Untick **Open at login** at the bottom of the shelf, then press **Quit**.
+2. To clear the permission macOS remembers for Hold, run `tccutil reset All za.co.sharetechsa.hold`. This is optional, and it needs the app to be there still.
+3. Move `~/Applications/Hold.app` to the Trash.
+4. Look in `Downloads/Hold` for saved copies you want to keep, then delete the folder.
+5. Delete `~/Library/Logs/Hold.log` if it is there, and the `hold` folder you built from.
+
+Hold keeps no settings or other files on your Mac.
+
 ## Privacy
 
 Hold does not use the network. Errors go to `~/Library/Logs/Hold.log`, without file names, email subjects or content.
