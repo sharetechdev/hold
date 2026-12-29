@@ -101,6 +101,11 @@ check("copy one link", copied([.link(site, title: "Example")]).dropped == [.link
 check("copy text and link together", copied([.text("hello"), .link(site, title: nil)]).string == "hello\nhttps://example.com/page")
 check("copy files", copied([.file(held), .file(a)]).dropped.count == 2)
 check("never moves the original", dropOperation(allowed: .move) == [] && dropOperation(allowed: [.move, .copy]) == .copy && dropOperation(allowed: .link) == .link)
+var saves = Saves()
+let early = saves.start(); saves.clear(); let late = saves.start(); saves.end(early)
+check("an item still saving when you press Clear stays off the shelf", !saves.isWanted(early) && saves.isWanted(late) && saves.running == 1)
+saves.end(late)
+check("a finished save is no longer counted", saves.running == 0)
 let home = URL(fileURLWithPath: "/Users/someone")
 check("other apps' storage is copied", ["Library/Containers/x/f", "Library/Group Containers/x/f", "Library/Caches/x/f"].allSatisfy { isShortLived(home.appendingPathComponent($0), home: home) }
       && isShortLived(URL(fileURLWithPath: "/private/var/folders/a/f")))

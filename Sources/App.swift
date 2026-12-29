@@ -12,7 +12,7 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
     private let queue = OperationQueue()
     private let store = Store(root: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/Hold"))
     private var lastClean = Date.distantPast
-    private var saving = 0, problems: [String] = []
+    private var saves = Saves(), problems: [String] = []
 
     func applicationDidFinishLaunching(_ n: Notification) {
         symbol = NSStatusBar.system.statusItem(withLength: 44)
@@ -117,7 +117,7 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
     // MARK: Receiving
 
     private func receive(_ s: NSDraggingInfo) -> Bool {
-        if saving == 0 { problems = [] }
+        if saves.running == 0 { problems = [] }
         let pb = s.draggingPasteboard
         // Outlook, Mail, browsers and others hand over a promise: the app writes the file where we ask.
         let promises = (pb.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver]) ?? []
@@ -144,7 +144,7 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
         catch { logError("could not create a save folder", error); problems.append(App.noFolder); report(); return }
         var saved = Set<URL>(), pending = promises.count
         for promise in promises {
-            saving += 1
+            let save = saves.start()
             var left = 1
             promise.receivePromisedFiles(atDestination: dir, options: [:], operationQueue: queue) { url, err in
                 var problem: String?
@@ -165,10 +165,10 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
                         problem = "Two items had the same name, so only one was kept. Drag the other one on its own."
                     }
                     left -= 1
-                    if left == 0 { self.saving -= 1; pending -= 1 }
+                    if left == 0 { pending -= 1 }
                     // Once the whole drop is in, anything a failed save left behind is marked for clean-up.
                     if left == 0 && pending == 0 { self.queue.addOperation { Store.markLeftovers(in: dir) } }
-                    self.finish(problem == nil ? .file(url) : nil, problem)
+                    self.finish(save, problem == nil ? .file(url) : nil, problem, last: left == 0)
                 }
             }
             // An older app can put several files in one promise. The names are known once it has been called in.
@@ -177,8 +177,7 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
     }
 
     private func keepCopy(of url: URL) {
-        saving += 1
-        let store = self.store
+        let save = saves.start(), store = self.store
         queue.addOperation {
             var kept = url, dir: URL?, problem: String?
             do {
@@ -193,13 +192,12 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
                 problem = "A file couldn't be copied. It's on the shelf, but the other app may delete it."
             }
             if problem == nil { do { try Store.setMark(kept) } catch { logError("could not mark a saved item", error) } }
-            DispatchQueue.main.async { self.saving -= 1; self.finish(.file(kept), problem) }
+            DispatchQueue.main.async { self.finish(save, .file(kept), problem) }
         }
     }
 
     private func save(_ data: Data, ext: String) {
-        saving += 1
-        let store = self.store
+        let save = saves.start(), store = self.store
         queue.addOperation {
             var saved: Item?, dir: URL?
             do {
@@ -213,14 +211,18 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
                 logError("could not save an image", error)
                 if let dir { Store.markLeftovers(in: dir) }
             }
-            DispatchQueue.main.async { self.saving -= 1; self.finish(saved, saved == nil ? App.noFolder : nil) }
+            DispatchQueue.main.async { self.finish(save, saved, saved == nil ? App.noFolder : nil) }
         }
     }
 
     private static let noFolder = "An item wasn't saved. Check free space, and that Hold may use Downloads in System Settings > Privacy & Security."
 
-    /// Called on the main thread as each save ends. Failures stay in the message until the next drop.
-    private func finish(_ item: Item?, _ problem: String?) {
+    /// Called on the main thread as each item is saved. Failures stay in the message until the next drop.
+    /// - Parameter last: false while the same save still has more files to come.
+    private func finish(_ save: Saves.ID, _ item: Item?, _ problem: String?, last: Bool = true) {
+        // Clear was pressed in the meantime, so the item stays off the shelf.
+        guard saves.isWanted(save) else { return }
+        if last { saves.end(save) }
         if let problem { problems.append(problem) }
         if let item { add(item) } else { report() }
     }
@@ -233,7 +235,7 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
         var kinds: [String] = []
         for p in problems where !kinds.contains(p) { kinds.append(p) }
         if !problems.isEmpty { say((problems.count > 1 ? "\(problems.count) problems. " : "") + kinds.joined(separator: " ")) }
-        else if saving > 0 { say("Saving \(saving)…") }
+        else if saves.running > 0 { say("Saving \(saves.running)…") }
         else { say("\(items.count) on the shelf. Drag out, or double-click to copy.") }
     }
     private func say(_ s: String) { status.stringValue = s; status.toolTip = s }
@@ -243,7 +245,7 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
         symbol.button?.title = items.isEmpty ? "" : " \(items.count)"
         symbol.length = 44 + 9 * CGFloat("\(items.count)".count - 1)
     }
-    @objc private func clearList() { items = []; problems = []; say("List cleared. No files were deleted."); refresh() }
+    @objc private func clearList() { items = []; problems = []; saves.clear(); say("List cleared. No files were deleted."); refresh() }
 
     // MARK: Copy
 

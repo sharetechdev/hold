@@ -106,3 +106,16 @@ struct Store {
         return errors
     }
 }
+
+/// Counts the saves still running. Pressing Clear drops them, so that an item which
+/// finishes saving afterwards does not turn up on the empty shelf.
+struct Saves {
+    typealias ID = Int
+    private(set) var running = 0
+    private var round = 0
+
+    mutating func start() -> ID { running += 1; return round }
+    func isWanted(_ id: ID) -> Bool { id == round }
+    mutating func end(_ id: ID) { if isWanted(id) { running -= 1 } }
+    mutating func clear() { round += 1; running = 0 }
+}
