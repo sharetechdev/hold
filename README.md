@@ -39,7 +39,7 @@ If Hold says the other app didn't hand over the file, the attachment was probabl
 You need macOS 13 or later, and Xcode or its command line tools (`xcode-select --install`).
 
 ```bash
-git clone https://github.com/Gareth-ShareTech/hold.git
+git clone https://github.com/sharetechdev/hold.git
 cd hold
 ./build.sh
 mkdir -p ~/Applications
