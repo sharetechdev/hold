@@ -48,7 +48,7 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
     // MARK: Shelf window
 
     private func buildPanel() {
-        panel = ShelfPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 270),
+        panel = ShelfPanel(contentRect: NSRect(x: 0, y: 0, width: 370, height: 270),
                            styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow], backing: .buffered, defer: false)
         panel.title = "Hold"
         panel.level = .floating
@@ -57,20 +57,24 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
-        let col = NSTableColumn(identifier: .init("file")); col.width = 290
+        let col = NSTableColumn(identifier: .init("file")); col.width = 340
         table.addTableColumn(col); table.headerView = nil; table.rowHeight = 26
         table.allowsMultipleSelection = true
         table.dataSource = self; table.delegate = self
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
+        table.target = self; table.doubleAction = #selector(copyClicked)
+        table.toolTip = "Drag out, or double-click to copy"
         let scroll = NSScrollView(); scroll.documentView = table; scroll.hasVerticalScroller = true
 
         status.lineBreakMode = .byWordWrapping; status.maximumNumberOfLines = 3
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let copy = NSButton(title: "Copy", target: self, action: #selector(copySelected))
+        copy.toolTip = "Copies the selected items, ready to paste"
         let clear = NSButton(title: "Clear", target: self, action: #selector(clearList))
         clear.toolTip = "Empties this list only. No files are deleted."
         let quit = NSButton(title: "Quit", target: NSApp, action: #selector(NSApplication.terminate(_:)))
         login.target = self; login.action = #selector(toggleLogin)
-        let row = NSStackView(views: [clear, quit, login])
+        let row = NSStackView(views: [copy, clear, quit, login])
         dragAll.items = { [weak self] in (self?.items ?? []).filter(\.exists) }
         let stack = NSStackView(views: [dragAll, scroll, status, row])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
@@ -86,7 +90,7 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
             dragAll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20),
             scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20)])
         panel.contentView = content
-        panel.setContentSize(NSSize(width: 320, height: 270))
+        panel.setContentSize(NSSize(width: 370, height: 270))
         content.target.onDrop = { [weak self] in self?.receive($0) ?? false }
         content.target.onHighlight = { [weak content] on in
             content?.layer?.borderWidth = on ? 4 : 0
@@ -182,11 +186,27 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
 
     private func add(_ item: Item) {
         if !items.contains(item) { items.append(item) }
-        say("\(items.count) on the shelf. Drag out to use."); refresh()
+        say("\(items.count) on the shelf. Drag out, or double-click to copy."); refresh()
     }
     private func say(_ s: String) { status.stringValue = s }
     private func refresh() { table.reloadData(); dragAll.count = items.count; symbol.button?.title = items.isEmpty ? "" : " \(items.count)" }
     @objc private func clearList() { items = []; say("List cleared. No files were deleted."); refresh() }
+
+    // MARK: Copy
+
+    @objc private func copyClicked() {
+        if items.indices.contains(table.clickedRow) { copy([items[table.clickedRow]]) }
+    }
+    @objc private func copySelected() {
+        let chosen = items.count == 1 ? items : table.selectedRowIndexes.filter(items.indices.contains).map { items[$0] }
+        if chosen.isEmpty { say(items.isEmpty ? "Nothing on the shelf to copy." : "Click an item first, then press Copy.") } else { copy(chosen) }
+    }
+    private func copy(_ chosen: [Item]) {
+        let found = chosen.filter(\.exists)
+        if found.isEmpty { say("That file has been moved or deleted."); return }
+        copyItems(found, to: .general)
+        say(found.count == 1 ? "Copied. Paste it where you need it." : "Copied \(found.count) items. Paste them where you need them.")
+    }
 
     // MARK: Open at login
 

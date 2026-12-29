@@ -43,6 +43,22 @@ enum Item: Equatable {
     }
 }
 
+/// Puts items on a clipboard, ready to paste.
+func copyItems(_ items: [Item], to pb: NSPasteboard) {
+    guard !items.isEmpty else { return }
+    let words = items.compactMap { i -> String? in
+        switch i {
+        case .file: return nil
+        case .link(let u, _): return u.absoluteString
+        case .text(let s): return s
+        }
+    }
+    pb.clearContents()
+    // Many apps, and remote desktops, paste only the first of several pieces of text, so they are joined.
+    if items.count > 1, words.count == items.count { pb.setString(words.joined(separator: "\n"), forType: .string) }
+    else { pb.writeObjects(items.map(\.writer)) }
+}
+
 extension NSPasteboard.PasteboardType {
     static let urlName = NSPasteboard.PasteboardType("public.url-name")
     static let filenames = NSPasteboard.PasteboardType("NSFilenamesPboardType")

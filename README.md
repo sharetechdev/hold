@@ -10,6 +10,8 @@ Moving something between two apps on a Mac often means lining up windows, or sav
 2. Drop more onto the open shelf if you need to.
 3. Go to the other app and drag items out one at a time, or use the **Drag all** bar to take everything at once.
 
+You can also double-click an item to copy it, or select a few and press **Copy**, then paste. This is easier for text and links, which land exactly where you drop them. It also works with a remote desktop that shares your clipboard.
+
 Items stay on the shelf until you press **Clear** or quit, so you can drop the same thing in several places. Clear empties the list and does not delete any files.
 
 ## What you can drop

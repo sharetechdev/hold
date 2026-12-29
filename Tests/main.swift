@@ -54,6 +54,14 @@ for i in [Item.file(held), .link(site, title: "Example"), .text("hello")] {
     switch i { case .file(let u): want = .file(u); case .link(let u, let t): want = .link(u, title: t); case .text(let s): want = .text(s) }
     check("in and out unchanged: \(i.name)", read([i.writer]) == [want])
 }
+func copied(_ i: [Item]) -> (string: String?, dropped: [Dropped]) {
+    let pb = NSPasteboard.withUniqueName(); defer { pb.releaseGlobally() }
+    copyItems(i, to: pb); return (pb.string(forType: .string), readDrop(pb))
+}
+check("copy one text", copied([.text("hello")]).string == "hello")
+check("copy one link", copied([.link(site, title: "Example")]).dropped == [.link(site, title: "Example")])
+check("copy text and link together", copied([.text("hello"), .link(site, title: nil)]).string == "hello\nhttps://example.com/page")
+check("copy files", copied([.file(held), .file(a)]).dropped.count == 2)
 check("never moves the original", dropOperation(allowed: .move) == [] && dropOperation(allowed: [.move, .copy]) == .copy && dropOperation(allowed: .link) == .link)
 let home = URL(fileURLWithPath: "/Users/someone")
 check("other apps' storage is copied", ["Library/Containers/x/f", "Library/Group Containers/x/f"].allSatisfy { isShortLived(home.appendingPathComponent($0), home: home) }
