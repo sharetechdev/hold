@@ -10,10 +10,21 @@ enum Item: Equatable {
     var name: String {
         switch self {
         case .file(let u): return u.lastPathComponent
-        case .link(let u, let title): return title.flatMap { $0.isEmpty ? nil : $0 } ?? u.absoluteString
+        case .link(let u, let title):
+            // The page chooses the title, so the real address is always shown with it.
+            guard let title, !title.isEmpty, title != u.absoluteString else { return u.absoluteString }
+            return "\(title.prefix(120)) (\(u.host ?? u.absoluteString))"
         case .text(let s):
-            let line = s.split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }
+            let line = s.prefix(2000).split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }
             return String((line ?? "Text").trimmingCharacters(in: .whitespaces).prefix(120))
+        }
+    }
+    /// Shown when the pointer rests on the item.
+    var detail: String {
+        switch self {
+        case .file(let u): return u.path
+        case .link(let u, _): return u.absoluteString
+        case .text(let s): return String(s.prefix(500))
         }
     }
     var icon: NSImage {

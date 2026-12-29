@@ -11,7 +11,7 @@ func logError(_ what: String, _ error: Error? = nil) {
     let line = "\(ISO8601DateFormatter().string(from: Date())) \(what) \(parts.joined(separator: " <- "))\n"
     logQueue.async {
         if let h = try? FileHandle(forWritingTo: logURL) {
-            h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+            _ = try? h.seekToEnd(); try? h.write(contentsOf: Data(line.utf8)); try? h.close()
         } else { try? Data(line.utf8).write(to: logURL) }
     }
 }

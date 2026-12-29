@@ -12,6 +12,7 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
     private let queue = OperationQueue()
     private let store = Store(root: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/Hold"))
     private var lastClean = Date.distantPast
+    private var saving = 0, problems: [String] = []
 
     func applicationDidFinishLaunching(_ n: Notification) {
         symbol = NSStatusBar.system.statusItem(withLength: 44)
@@ -19,6 +20,7 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
         b.image = NSImage(systemSymbolName: "tray.and.arrow.down.fill", accessibilityDescription: "Hold")
         b.imagePosition = .imageLeading
         b.toolTip = "Hold: drop anything here, click to open"
+        b.target = self; b.action = #selector(toggle)  // For VoiceOver. The view below handles the mouse.
         let view = SymbolView(frame: b.bounds)
         view.autoresizingMask = [.width, .height]
         view.registerForDraggedTypes(acceptedTypes)
@@ -100,11 +102,10 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
         panel.target = content.target; panel.registerForDraggedTypes(acceptedTypes)
     }
 
-    private func toggle() { if panel.isVisible { panel.orderOut(nil) } else { show() } }
+    @objc private func toggle() { if panel.isVisible { panel.orderOut(nil) } else { show() } }
 
     /// Opens under the pointer, on whichever screen it is on, without taking focus from the current app.
     private func show() {
-        items.removeAll { !$0.exists }
         refresh(); refreshLogin()
         let m = NSEvent.mouseLocation
         let vis = (NSScreen.screens.first { NSMouseInRect(m, $0.frame, false) } ?? NSScreen.main)?.visibleFrame ?? .zero
@@ -116,12 +117,13 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
     // MARK: Receiving
 
     private func receive(_ s: NSDraggingInfo) -> Bool {
+        if saving == 0 { problems = [] }
         let pb = s.draggingPasteboard
         // Outlook, Mail, browsers and others hand over a promise: the app writes the file where we ask.
         let promises = (pb.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver]) ?? []
-        if !promises.isEmpty { return receive(promises) }
-        let dropped = readDrop(pb)
-        if dropped.isEmpty { logError("a drop had nothing usable in it"); say("Nothing usable in that drop"); return false }
+        let dropped = readDrop(pb, hasPromises: !promises.isEmpty)
+        if promises.isEmpty && dropped.isEmpty { logError("a drop had nothing usable in it"); say("Nothing usable in that drop"); return false }
+        if !promises.isEmpty { receive(promises) }
         for d in dropped {
             switch d {
             case .link(let u, let title): add(.link(u, title: title))
@@ -131,66 +133,117 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
             case .image(let data, let ext): save(data, ext: ext)
             }
         }
+        report()
         return true
     }
 
-    private func receive(_ promises: [NSFilePromiseReceiver]) -> Bool {
-        say("Saving…")
-        var started = false
-        for p in promises {
-            // One folder per item, so two emails with the same subject cannot collide.
-            let dir: URL
-            do { dir = try store.newFolder() }
-            catch { logError("could not create a save folder", error); say("Could not create the save folder"); continue }
-            started = true
-            p.receivePromisedFiles(atDestination: dir, options: [:], operationQueue: queue) { url, err in
-                if let err { logError("could not save a dropped item", err) }
-                else { do { try Store.setMark(url) } catch { logError("could not mark a saved item", error) } }
+    /// Apple requires every promise in one drag to be saved to the same folder, so each drop gets one.
+    private func receive(_ promises: [NSFilePromiseReceiver]) {
+        let dir: URL
+        do { dir = try store.newFolder() }
+        catch { logError("could not create a save folder", error); problems.append(App.noFolder); report(); return }
+        var saved = Set<URL>(), pending = promises.count
+        for promise in promises {
+            saving += 1
+            var left = 1
+            promise.receivePromisedFiles(atDestination: dir, options: [:], operationQueue: queue) { url, err in
+                var problem: String?
+                if let err {
+                    logError("could not save a dropped item", err)
+                    // Seen when an attachment is dragged before the app has finished loading it.
+                    let nothing = (err as NSError).domain == NSCocoaErrorDomain && (err as NSError).code == NSUserCancelledError
+                    problem = nothing ? "The other app didn't hand over an item. Wait a moment and drag it again."
+                                      : "An item wasn't saved. \(err.localizedDescription)"
+                } else if url.deletingLastPathComponent().resolvingSymlinksInPath().path != dir.resolvingSymlinksInPath().path {
+                    logError("an app saved a dropped item outside its folder")
+                    problem = "The other app saved an item in the wrong place."
+                } else {
+                    do { try Store.setMark(url) } catch { logError("could not mark a saved item", error) }
+                }
                 DispatchQueue.main.async {
-                    if let err {
-                        // Seen when an attachment is dragged before the app has finished loading it.
-                        let nothing = (err as NSError).domain == NSCocoaErrorDomain && (err as NSError).code == NSUserCancelledError
-                        self.say(nothing ? "The other app didn't hand over the file. Wait a moment and drag it again."
-                                         : "Could not save it: \(err.localizedDescription)")
-                    } else { self.add(.file(url)) }
+                    if problem == nil && !saved.insert(url).inserted {
+                        problem = "Two items had the same name, so only one was kept. Drag the other one on its own."
+                    }
+                    left -= 1
+                    if left == 0 { self.saving -= 1; pending -= 1 }
+                    // Once the whole drop is in, anything a failed save left behind is marked for clean-up.
+                    if left == 0 && pending == 0 { self.queue.addOperation { Store.markLeftovers(in: dir) } }
+                    self.finish(problem == nil ? .file(url) : nil, problem)
                 }
             }
+            // An older app can put several files in one promise. The names are known once it has been called in.
+            left = max(1, promise.fileNames.count)
         }
-        return started
     }
 
     private func keepCopy(of url: URL) {
-        say("Saving…")
+        saving += 1
         let store = self.store
         queue.addOperation {
-            var kept = url
+            var kept = url, dir: URL?, problem: String?
             do {
-                let copy = try store.newFolder().appendingPathComponent(url.lastPathComponent)
+                let folder = try store.newFolder(); dir = folder
+                let copy = folder.appendingPathComponent(url.lastPathComponent)
                 try FileManager.default.copyItem(at: url, to: copy)
                 kept = copy
-                try Store.setMark(copy)
-            } catch { logError("could not copy a file from another app's storage", error) }
-            // If the copy failed, the original still works for as long as the other app keeps it.
-            DispatchQueue.main.async { self.add(.file(kept)) }
+            } catch {
+                logError("could not copy a file from another app's storage", error)
+                if let dir { Store.markLeftovers(in: dir) }
+                // The original still works for as long as the other app keeps it.
+                problem = "A file couldn't be copied. It's on the shelf, but the other app may delete it."
+            }
+            if problem == nil { do { try Store.setMark(kept) } catch { logError("could not mark a saved item", error) } }
+            DispatchQueue.main.async { self.saving -= 1; self.finish(.file(kept), problem) }
         }
     }
 
     private func save(_ data: Data, ext: String) {
-        do {
-            let url = try store.newFolder().appendingPathComponent("Image.\(ext)")
-            try data.write(to: url)
-            try Store.setMark(url)
-            add(.file(url))
-        } catch { logError("could not save an image", error); say("Could not save the image") }
+        saving += 1
+        let store = self.store
+        queue.addOperation {
+            var saved: Item?, dir: URL?
+            do {
+                let folder = try store.newFolder(); dir = folder
+                let image = imageToSave(data, ext: ext)
+                let url = folder.appendingPathComponent("Image.\(image.ext)")
+                try image.data.write(to: url)
+                saved = .file(url)
+                try Store.setMark(url)
+            } catch {
+                logError("could not save an image", error)
+                if let dir { Store.markLeftovers(in: dir) }
+            }
+            DispatchQueue.main.async { self.saving -= 1; self.finish(saved, saved == nil ? App.noFolder : nil) }
+        }
+    }
+
+    private static let noFolder = "An item wasn't saved. Check free space, and that Hold may use Downloads in System Settings > Privacy & Security."
+
+    /// Called on the main thread as each save ends. Failures stay in the message until the next drop.
+    private func finish(_ item: Item?, _ problem: String?) {
+        if let problem { problems.append(problem) }
+        if let item { add(item) } else { report() }
     }
 
     private func add(_ item: Item) {
         if !items.contains(item) { items.append(item) }
-        say("\(items.count) on the shelf. Drag out, or double-click to copy."); refresh()
+        report(); refresh()
     }
-    private func say(_ s: String) { status.stringValue = s }
-    private func refresh() { table.reloadData(); dragAll.count = items.count; symbol.button?.title = items.isEmpty ? "" : " \(items.count)" }
-    @objc private func clearList() { items = []; say("List cleared. No files were deleted."); refresh() }
+    private func report() {
+        var kinds: [String] = []
+        for p in problems where !kinds.contains(p) { kinds.append(p) }
+        if !problems.isEmpty { say((problems.count > 1 ? "\(problems.count) problems. " : "") + kinds.joined(separator: " ")) }
+        else if saving > 0 { say("Saving \(saving)…") }
+        else { say("\(items.count) on the shelf. Drag out, or double-click to copy.") }
+    }
+    private func say(_ s: String) { status.stringValue = s; status.toolTip = s }
+    private func refresh() {
+        table.reloadData()
+        dragAll.count = items.filter(\.exists).count
+        symbol.button?.title = items.isEmpty ? "" : " \(items.count)"
+        symbol.length = 44 + 9 * CGFloat("\(items.count)".count - 1)
+    }
+    @objc private func clearList() { items = []; problems = []; say("List cleared. No files were deleted."); refresh() }
 
     // MARK: Copy
 
@@ -205,7 +258,9 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
         let found = chosen.filter(\.exists)
         if found.isEmpty { say("That file has been moved or deleted."); return }
         copyItems(found, to: .general)
-        say(found.count == 1 ? "Copied. Paste it where you need it." : "Copied \(found.count) items. Paste them where you need them.")
+        let gone = chosen.count - found.count
+        say((found.count == 1 ? "Copied. Paste it where you need it." : "Copied \(found.count) items. Paste them where you need them.")
+            + (gone == 0 ? "" : " Left out \(gone) moved or deleted."))
     }
 
     // MARK: Open at login
@@ -227,12 +282,16 @@ final class App: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTable
 
     func numberOfRows(in t: NSTableView) -> Int { items.count }
     func tableView(_ t: NSTableView, viewFor c: NSTableColumn?, row: Int) -> NSView? {
-        let img = NSImageView(image: items[row].icon)
+        let item = items[row], here = item.exists
+        let img = NSImageView(image: item.icon)
         img.widthAnchor.constraint(equalToConstant: 20).isActive = true
         img.heightAnchor.constraint(equalToConstant: 20).isActive = true
-        let l = NSTextField(labelWithString: items[row].name); l.lineBreakMode = .byTruncatingMiddle
+        let l = NSTextField(labelWithString: here ? item.name : "\(item.name) (moved or deleted)")
+        l.lineBreakMode = .byTruncatingMiddle
+        if !here { l.textColor = .secondaryLabelColor }
         l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return NSStackView(views: [img, l])
+        let v = NSStackView(views: [img, l]); v.toolTip = item.detail
+        return v
     }
-    func tableView(_ t: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? { items[row].writer }
+    func tableView(_ t: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? { items[row].exists ? items[row].writer : nil }
 }

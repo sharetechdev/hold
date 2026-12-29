@@ -12,6 +12,6 @@ done
 for p in $pids; do wait $p; done
 lipo -create $out/Hold-arm64 $out/Hold-x86_64 -output $app/Contents/MacOS/Hold
 cp Info.plist $app/Contents/Info.plist
-codesign --force --sign - $app
+codesign --force --options runtime --sign - $app
 codesign --verify --strict $app
 echo "Built $app"

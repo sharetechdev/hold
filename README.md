@@ -12,7 +12,7 @@ Moving something between two apps on a Mac often means lining up windows, or sav
 
 You can also double-click an item to copy it, or select a few and press **Copy**, then paste. This is easier for text and links, which land exactly where you drop them. It also works with a remote desktop that shares your clipboard.
 
-Items stay on the shelf until you press **Clear** or quit, so you can drop the same thing in several places. Clear empties the list and does not delete any files.
+Items stay on the shelf until you press **Clear** or quit, so you can drop the same thing in several places. A file that has since been moved or deleted is shown in grey. Clear empties the list and does not delete any files.
 
 ## What you can drop
 
@@ -20,11 +20,11 @@ Items stay on the shelf until you press **Clear** or quit, so you can drop the s
 |---|---|
 | Files and folders | Points to the original. Nothing is copied or moved. |
 | Emails and attachments | Saves a copy in `Downloads/Hold`. |
-| Files from another app's private storage, such as WhatsApp | Saves a copy in `Downloads/Hold`, because that app may clear its own. |
+| Files from another app's private or temporary storage, such as WhatsApp | Saves a copy in `Downloads/Hold`, because that app may clear its own. This covers the Containers, Group Containers and Caches folders in your Library, and the system's temporary folders. |
 | Images from web pages | Saves the image in `Downloads/Hold`. |
 | Web links and selected text | Kept in memory until you clear the shelf or quit. Text loses its formatting. |
 
-Saved copies older than 7 days move to the Trash. Hold only does this to copies it made itself. It leaves alone anything still on the shelf, anything you have edited since, and anything you put in the folder yourself.
+While Hold is running, it checks about once a day and moves its own copies older than 7 days to the Trash. They stay there until you empty it. It leaves alone anything on the shelf, anything edited since it was saved, and anything you put in the folder yourself. Opening a saved folder in Finder can also count as an edit. Clear and Quit leave saved copies in place, and if Hold is not running, nothing is cleaned up.
 
 Some apps only allow drags inside their own window. Hold cannot change that.
 
@@ -47,7 +47,9 @@ cp -R .build/Hold.app ~/Applications/
 open ~/Applications/Hold.app
 ```
 
-macOS may ask to let Hold use your Downloads folder. To start Hold with your Mac, tick **Open at login** at the bottom of the shelf.
+macOS may ask to let Hold use your Downloads folder. If you said no by mistake, change it in **System Settings > Privacy & Security > Files and Folders**. To start Hold with your Mac, tick **Open at login** at the bottom of the shelf.
+
+To update, quit Hold, run `git pull` and `./build.sh`, then copy and open it again as above.
 
 It has been used on macOS 27 on an Apple chip. The build also covers Intel Macs and older versions back to macOS 13, but those have not been tried yet. Reports are welcome.
 
@@ -55,9 +57,14 @@ It has been used on macOS 27 on an Apple chip. The build also covers Intel Macs 
 
 Hold does not use the network. Errors go to `~/Library/Logs/Hold.log`, without file names, email subjects or content.
 
+Two things can still take your data further:
+
+- **Copy** uses the normal Mac clipboard. Universal Clipboard, clipboard managers and remote desktops that share your clipboard can receive what you copy.
+- Backup or sync tools that cover your Downloads folder also pick up `Downloads/Hold`, and may keep those copies for longer than 7 days.
+
 ## Contributing
 
-Issues and pull requests are welcome. Run `./test.sh` before sending a change. If an app does not work with Hold, open an issue with the app's name, its version and what you dragged.
+Issues and pull requests are welcome. Run `./test.sh` before sending a change. If an app does not work with Hold, open an issue with the app's name, its version and the type of item, such as "email" or "PDF". Issues are public, so please do not post real emails, file names or screenshots with personal information.
 
 ## Licence
 
