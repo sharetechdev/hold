@@ -4,6 +4,10 @@ A menu bar shelf for macOS. Drop files, emails, images, links or text on it, the
 
 Moving something between two apps on a Mac often means lining up windows, or saving to a folder and finding it again. Hold gives you a place to put things down on the way.
 
+See it work (40 seconds, no sound):
+
+https://github.com/user-attachments/assets/f8750d97-2010-42a0-8899-6c0c338ac536
+
 ## How it works
 
 1. Drag something onto the tray symbol in the menu bar. The shelf opens below it, and the app you are in stays in front.
